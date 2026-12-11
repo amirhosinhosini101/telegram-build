@@ -200,6 +200,16 @@ jobs:
           echo "=== CCACHE ==="
           du -sh ~/.ccache 2>/dev/null || true
 
+      # 13.5 اعمال فونت روی همه TextPaint ها (کلاس‌های ناشناس دست نمی‌خورن)
+      - name: Apply app font to all TextPaints
+        run: |
+          FILES=$(grep -rlE "new TextPaint\(" TMessagesProj/src/main/java --include='*.java' | grep -v "/messenger/FontApplier.java" || true)
+          for f in $FILES; do
+            sed -i -E '/new TextPaint\([^;]*\)[[:space:]]*\{/! s/new TextPaint\(/org.telegram.messenger.FontApplier.newTextPaint(/g' "$f"
+          done
+          echo "Patched files: $(echo "$FILES" | wc -w)"
+          grep -rn "FontApplier.newTextPaint" TMessagesProj/src/main/java --include='*.java' | wc -l
+
       # 14. Gradle executable
       - name: Make Gradle executable
         run: chmod +x gradlew
