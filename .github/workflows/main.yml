@@ -9,7 +9,6 @@ jobs:
     timeout-minutes: 180
 
     steps:
-
       # 1. دریافت مستقیم سورس از مخزن خودت
       - name: Checkout My Telegram Source
         uses: actions/checkout@v4
@@ -25,25 +24,30 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+          cache: 'gradle'
 
       # 3. Android SDK
       - name: Setup Android
         uses: android-actions/setup-android@v4
 
-      # 4. آزاد کردن فضای اضافی
+      # 4. آزاد کردن فضای اضافی سریع و سنگین
       - name: Free disk space
         run: |
+          set -e
           echo "=== BEFORE CLEANUP ==="
           df -h
 
-          sudo rm -rf /usr/local/lib/android/sdk/system-images || true
-          sudo rm -rf /usr/local/lib/android/sdk/emulator || true
-          sudo rm -rf /usr/local/share/powershell || true
-          sudo rm -rf /usr/share/dotnet || true
-          sudo rm -rf /opt/ghc || true
-          sudo rm -rf /usr/local/share/boost || true
+          sudo rm -rf \
+            /usr/local/lib/android/sdk/system-images \
+            /usr/local/lib/android/sdk/emulator \
+            /usr/local/share/powershell \
+            /usr/share/dotnet \
+            /opt/ghc \
+            /usr/local/share/boost \
+            /opt/hostedtoolcache/CodeQL || true
 
           sudo apt-get clean
+          sudo rm -rf /var/lib/apt/lists/*
 
           echo "=== AFTER CLEANUP ==="
           df -h
@@ -52,58 +56,24 @@ jobs:
       - name: Verify Telegram Source
         run: |
           set -e
+          echo "Repository:" && git remote -v
+          echo "Commit:" && git rev-parse HEAD
+          echo "Branch:" && git branch --show-current
 
-          echo "================================"
-          echo "VERIFYING TELEGRAM SOURCE"
-          echo "================================"
-
-          echo "Repository:"
-          git remote -v
-
-          echo
-          echo "Current commit:"
-          git rev-parse HEAD
-
-          echo
-          echo "Current branch:"
-          git branch --show-current
-
-          echo
-          echo "Checking gradlew..."
-
-          test -f gradlew || {
-            echo "ERROR: gradlew not found!"
-            exit 1
-          }
-
-          echo
-          echo "Checking settings.gradle..."
-
-          test -f settings.gradle || {
-            echo "ERROR: settings.gradle not found!"
-            exit 1
-          }
-
-          echo
-          echo "Checking core_settings.gradle..."
-
+          test -f gradlew || { echo "ERROR: gradlew not found!"; exit 1; }
+          test -f settings.gradle || { echo "ERROR: settings.gradle not found!"; exit 1; }
           test -f TMessagesProj_Modules/media/core_settings.gradle || {
             echo "ERROR: TMessagesProj_Modules/media/core_settings.gradle NOT FOUND!"
-            echo
-            echo "=== TMessagesProj_Modules ==="
             find TMessagesProj_Modules -maxdepth 5 -type f 2>/dev/null || true
             exit 1
           }
-
-          echo
-          echo "================================"
           echo "SOURCE CHECK PASSED"
-          echo "================================"
 
-      # 6. نصب فقط SDK و NDK مورد نیاز
-      - name: Install Android SDK and NDK
+      # 6. نصب فقط SDK و NDK مورد نیاز + ccache
+      - name: Install Android SDK, NDK, and ccache
         run: |
-          yes | sdkmanager --licenses || true
+          set -e
+          yes | sdkmanager --licenses > /dev/null || true
 
           sdkmanager \
             "platform-tools" \
@@ -111,98 +81,50 @@ jobs:
             "build-tools;36.0.0" \
             "ndk;27.2.12479018"
 
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ccache
+
+          mkdir -p "$HOME/.ccache"
+          ccache --max-size=5G
+          ccache --set-config=compression=true
+          ccache --set-config=compression_level=3
+
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
           echo "ANDROID_NDK_ROOT=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
+          echo "CCACHE_DIR=$HOME/.ccache" >> "$GITHUB_ENV"
+          echo "PATH=/usr/lib/ccache:$PATH" >> "$GITHUB_ENV"
 
-      # 7. بررسی فضای بعد از NDK
-      - name: Check disk after NDK
-        run: |
-          echo "=== DISK ==="
-          df -h
-
-          echo "=== ANDROID SDK SIZE ==="
-          du -sh "$ANDROID_HOME" 2>/dev/null || true
-
-          echo "=== NDK SIZE ==="
-          du -sh "$ANDROID_HOME/ndk/27.2.12479018" 2>/dev/null || true
+      # 7. کش ccache
+      - name: Cache ccache
+        uses: actions/cache@v4
+        with:
+          path: ~/.ccache
+          key: ccache-arm64-${{ runner.os }}-${{ github.sha }}
+          restore-keys: |
+            ccache-arm64-${{ runner.os }}-
 
       # 8. فقط ARM64
       - name: Keep only arm64-v8a
         run: |
+          set -e
           grep -rlE "abiFilters|armeabi-v7a" \
             --include='build.gradle' \
             --include='*.gradle' \
             . 2>/dev/null |
           while read -r f; do
             echo "Patching: $f"
-
             sed -i -E \
               '/abiFilters/ s/abiFilters.*/abiFilters "arm64-v8a"/' \
               "$f" || true
-
             sed -i -E \
               '/include +"armeabi-v7a"/ s/include.*/include "arm64-v8a"/' \
               "$f" || true
           done
 
-      # 9. Gradle تنظیمات
-      - name: Configure Gradle
-        run: |
-          mkdir -p ~/.gradle
-
-          cat > ~/.gradle/gradle.properties << 'EOF'
-          org.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1g
-          org.gradle.parallel=true
-          org.gradle.caching=true
-          org.gradle.daemon=false
-          android.useAndroidX=true
-          EOF
-
-      # 10. ccache
-      - name: Install ccache
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y ccache
-
-          ccache --max-size=2G
-
-          echo "CCACHE_DIR=$HOME/.ccache" >> "$GITHUB_ENV"
-
-      # 11. Cache ccache
-      - name: Cache ccache
-        uses: actions/cache@v4
-        with:
-          path: ~/.ccache
-          key: ccache-${{ runner.os }}-${{ github.sha }}
-          restore-keys: |
-            ccache-${{ runner.os }}-
-
-      # 12. Gradle cache
-      - name: Cache Gradle
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.gradle/caches
-            ~/.gradle/wrapper
-          key: gradle-${{ runner.os }}-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties') }}
-          restore-keys: |
-            gradle-${{ runner.os }}-
-
-      # 13. فضای قبل از Build
-      - name: Check disk before build
-        run: |
-          echo "=== DISK BEFORE BUILD ==="
-          df -h
-
-          echo "=== GRADLE ==="
-          du -sh ~/.gradle 2>/dev/null || true
-
-          echo "=== CCACHE ==="
-          du -sh ~/.ccache 2>/dev/null || true
-
-      # 13.5 اعمال فونت روی همه TextPaint ها (کلاس‌های ناشناس دست نمی‌خورن)
+      # 9. اعمال فونت روی همه TextPaint ها
       - name: Apply app font to all TextPaints
         run: |
+          set -e
           FILES=$(grep -rlE "new TextPaint\(" TMessagesProj/src/main/java --include='*.java' | grep -v "/messenger/FontApplier.java" || true)
           for f in $FILES; do
             sed -i -E '/new TextPaint\([^;]*\)[[:space:]]*\{/! s/new TextPaint\(/org.telegram.messenger.FontApplier.newTextPaint(/g' "$f"
@@ -210,29 +132,47 @@ jobs:
           echo "Patched files: $(echo "$FILES" | wc -w)"
           grep -rn "FontApplier.newTextPaint" TMessagesProj/src/main/java --include='*.java' | wc -l
 
-      # 14. Gradle executable
-      - name: Make Gradle executable
-        run: chmod +x gradlew
+      # 10. تنظیمات بهینه Gradle
+      - name: Configure Gradle
+        run: |
+          set -e
+          mkdir -p ~/.gradle
+          cat > ~/.gradle/gradle.properties << 'EOF'
+          org.gradle.jvmargs=-Xmx5g -XX:MaxMetaspaceSize=1536m -XX:+HeapDumpOnOutOfMemoryError -Dfile.encoding=UTF-8
+          org.gradle.parallel=true
+          org.gradle.caching=true
+          org.gradle.configureondemand=true
+          org.gradle.daemon=false
+          android.useAndroidX=true
+          android.enableJetifier=false
+          EOF
+          chmod +x gradlew
 
-      # 15. Build
+      # 11. Build سریع‌تر
       - name: Build Telegram Debug APK
         run: |
+          set -e
           ./gradlew assembleDebug \
             --no-daemon \
-            --stacktrace \
-            --max-workers=2
+            --parallel \
+            --build-cache \
+            --max-workers=4 \
+            -Pandroid.injected.build.abi=arm64-v8a
         env:
           CC: ccache clang
           CXX: ccache clang++
+          CMAKE_C_COMPILER_LAUNCHER: ccache
+          CMAKE_CXX_COMPILER_LAUNCHER: ccache
 
-      # 16. پیدا کردن APK
-      - name: Find APK
+      # 12. نمایش آمار ccache و پیدا کردن APK
+      - name: Collect APK and ccache stats
         if: success()
         run: |
+          ccache -s || true
           echo "=== APK FILES ==="
           find . -type f -name "*.apk" -exec ls -lh {} \;
 
-      # 17. آپلود APK
+      # 13. آپلود APK
       - name: Upload APK
         if: success()
         uses: actions/upload-artifact@v4
@@ -242,7 +182,7 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      # 18. فضای نهایی
+      # 14. فضای نهایی
       - name: Final disk usage
         if: always()
         run: |
