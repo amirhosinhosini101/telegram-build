@@ -210,27 +210,6 @@ jobs:
           echo "Patched files: $(echo "$FILES" | wc -w)"
           grep -rn "FontApplier.newTextPaint" TMessagesProj/src/main/java --include='*.java' | wc -l
 
-      # 13.6 تغییر پکیج نیم به org.gitbin.com
-      - name: Change package name
-        run: |
-          NEW_ID="org.gitbin.com"
-
-          echo "=== BEFORE ==="
-          grep -rn "applicationId" --include='*.gradle' --include='*.kts' . || true
-
-          # حذف suffix مثل .beta تا پکیج نهایی دقیقاً همون بشه
-          grep -rlE "applicationIdSuffix" --include='*.gradle' --include='*.kts' . | while read -r f; do
-            sed -i -E '/applicationIdSuffix/d' "$f"
-          done
-
-          # عوض کردن applicationId (هم با = هم بدون =)
-          grep -rlE "applicationId" --include='*.gradle' --include='*.kts' . | while read -r f; do
-            sed -i -E "s/(applicationId[[:space:]]*=?[[:space:]]*)\"[^\"]*\"/\1\"${NEW_ID}\"/" "$f"
-          done
-
-          echo "=== AFTER ==="
-          grep -rn "applicationId" --include='*.gradle' --include='*.kts' . || true
-
       # 14. Gradle executable
       - name: Make Gradle executable
         run: chmod +x gradlew
